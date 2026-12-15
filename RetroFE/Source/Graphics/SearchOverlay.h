@@ -16,8 +16,8 @@
 #pragma once
 
 #include "../Collection/SearchMatcher.h"
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_ttf.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -177,7 +177,8 @@ private:
     bool        typedMode_;    // last edit came from a physical keyboard
     bool        suppressText_; // drop the SDL_TEXTINPUT that follows a mapped key
     bool        textWasActive_;
-    Uint32      openTicks_;
+    SDL_Window *textInputWindow_ = NULL;
+    Uint64      openTicks_;
 
     // drawing state / resources (created lazily while drawing)
     SDL_Renderer *rend_;

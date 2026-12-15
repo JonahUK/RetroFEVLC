@@ -22,6 +22,7 @@
 #include "RetroFE.h"
 #include "Version.h"
 #include "SDL.h"
+#include <SDL3/SDL_main.h>
 #include <cstdlib>
 #include <fstream>
 #include <dirent.h>

@@ -16,7 +16,9 @@
 #pragma once
 
 #include <string>
-#include <SDL2/SDL_mixer.h>
+#include <vector>
+#include <SDL3_mixer/SDL_mixer.h>
+
 class Sound
 {
 public:
@@ -26,8 +28,9 @@ public:
     bool allocate();
     bool free();
     bool isPlaying();
+
 private:
     std::string file_;
-    Mix_Chunk  *chunk_;
-    int         channel_;
+    MIX_Audio *audio_;
+    std::vector<MIX_Track *> tracks_;
 };

@@ -18,11 +18,32 @@
 #include "SDL.h"
 #include "Database/Configuration.h"
 #include "Utility/Log.h"
-#include <SDL2/SDL_mixer.h>
+#include <SDL3_mixer/SDL_mixer.h>
+
+// Convert RetroFE integer rectangles at the SDL3 rendering boundary.
+static bool renderTextureRotatedCompat(SDL_Renderer *renderer, SDL_Texture *texture,
+                                       const SDL_Rect *src, const SDL_Rect *dst,
+                                       double angle, SDL_FlipMode flip)
+{
+    SDL_FRect srcF = {
+        static_cast<float>(src->x), static_cast<float>(src->y),
+        static_cast<float>(src->w), static_cast<float>(src->h)
+    };
+    SDL_FRect dstF = {
+        static_cast<float>(dst->x), static_cast<float>(dst->y),
+        static_cast<float>(dst->w), static_cast<float>(dst->h)
+    };
+
+    return SDL_RenderTextureRotated(renderer, texture, &srcF, &dstF,
+                                    angle, NULL, flip);
+}
+
 
 std::vector<SDL_Window *>   SDL::window_;
 std::vector<SDL_Renderer *> SDL::renderer_;
-SDL_mutex                  *SDL::mutex_ = NULL;
+SDL_Mutex                  *SDL::mutex_ = NULL;
+MIX_Mixer                 *SDL::mixer_ = NULL;
+static bool mixerInitialized_ = false;
 std::vector<int>            SDL::displayWidth_;
 std::vector<int>            SDL::displayHeight_;
 std::vector<int>            SDL::windowWidth_;
@@ -38,14 +59,11 @@ int                         SDL::numDisplays_ = 1;
 bool SDL::initialize( Configuration &config )
 {
 
-    int         audioRate     = MIX_DEFAULT_FREQUENCY;
-    Uint16      audioFormat   = MIX_DEFAULT_FORMAT; /* 16-bit stereo */
-    int         audioChannels = 1;
-    int         audioBuffers  = 4096;
+
     bool        hideMouse;
 
     Logger::write( Logger::ZONE_INFO, "SDL", "Initializing" );
-    if ( SDL_Init( SDL_INIT_TIMER | SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS ) != 0 )
+    if ( !SDL_Init( SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS ) )
     {
         std::string error = SDL_GetError( );
         Logger::write( Logger::ZONE_ERROR, "SDL", "Initialize failed: " + error );
@@ -56,11 +74,11 @@ bool SDL::initialize( Configuration &config )
     {
         if ( hideMouse )
         {
-            SDL_ShowCursor( SDL_FALSE );
+            SDL_HideCursor( );
         }
         else
         {
-            SDL_ShowCursor( SDL_TRUE );
+            SDL_ShowCursor( );
         }
     }
 
@@ -73,7 +91,18 @@ bool SDL::initialize( Configuration &config )
         return false;
     }
 
-    numDisplays_ = SDL_GetNumVideoDisplays( );
+    SDL_DisplayID *availableDisplays = SDL_GetDisplays( &numDisplays_ );
+    if ( availableDisplays == NULL || numDisplays_ <= 0 )
+    {
+        std::string error = SDL_GetError( );
+        Logger::write( Logger::ZONE_ERROR, "SDL", "Display enumeration failed: " + error );
+        if ( availableDisplays != NULL )
+            SDL_free( availableDisplays );
+        return false;
+    }
+
+    std::vector<SDL_DisplayID> displayIDs( availableDisplays, availableDisplays + numDisplays_ );
+    SDL_free( availableDisplays );
     Logger::write( Logger::ZONE_INFO, "SDL", "Number of displays found: " + std::to_string( numDisplays_ ) );
     Logger::write( Logger::ZONE_INFO, "SDL", "Number of displays requested: " + std::to_string( numScreens_ ) );
 
@@ -81,10 +110,11 @@ bool SDL::initialize( Configuration &config )
     for (int i = 0; i < numScreens_; ++i)
     {
 
-        SDL_DisplayMode mode;
+        const SDL_DisplayMode *mode = NULL;
+        SDL_DisplayID displayID = 0;
         bool            windowBorder = false;
         bool            windowResize = false;
-        Uint32          windowFlags  = SDL_WINDOW_OPENGL;
+        SDL_WindowFlags windowFlags  = SDL_WINDOW_OPENGL;
 
         config.getProperty( "windowBorder", windowBorder );
         if ( !windowBorder )
@@ -100,7 +130,17 @@ bool SDL::initialize( Configuration &config )
             return false;
         }
 
-        if ( SDL_GetCurrentDisplayMode( screenNum, &mode ) != 0 )
+        if ( screenNum < 0 || screenNum >= numDisplays_ )
+        {
+            mode = NULL;
+        }
+        else
+        {
+            displayID = displayIDs[screenNum];
+            mode = SDL_GetCurrentDisplayMode( displayID );
+        }
+
+        if ( mode == NULL )
         {
             if ( i == 0 )
             {
@@ -120,8 +160,8 @@ bool SDL::initialize( Configuration &config )
         }
         else
         {
-            windowWidth_.push_back(mode.w);
-            displayWidth_.push_back(mode.w);
+            windowWidth_.push_back(mode->w);
+            displayWidth_.push_back(mode->w);
             std::string hString = "";
             if ( i == 0 )
                 config.getProperty( "horizontal", hString );
@@ -137,8 +177,8 @@ bool SDL::initialize( Configuration &config )
                 return false;
             }
 
-            windowHeight_.push_back(mode.h);
-            displayHeight_.push_back(mode.h);
+            windowHeight_.push_back(mode->h);
+            displayHeight_.push_back(mode->h);
             std::string vString = "";
             if ( i == 0 )
                 config.getProperty( "vertical", vString );
@@ -166,11 +206,7 @@ bool SDL::initialize( Configuration &config )
 
             if ( fullscreen_[i] )
             {
-#ifdef WIN32
-                windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-#else
                 windowFlags |= SDL_WINDOW_FULLSCREEN;
-#endif
             }
 
             int rotation= 0;
@@ -190,7 +226,15 @@ bool SDL::initialize( Configuration &config )
             std::stringstream ss;
             ss << "Creating "<< windowWidth_[i] << "x" << windowHeight_[i] << " window (fullscreen: " << fullscreenStr << ")" << " on display " << screenNum;
             Logger::write( Logger::ZONE_INFO, "SDL", ss.str( ));
-            window_[i] = SDL_CreateWindow( "RetroFE", SDL_WINDOWPOS_CENTERED_DISPLAY(screenNum), SDL_WINDOWPOS_CENTERED_DISPLAY(screenNum), windowWidth_[i], windowHeight_[i], windowFlags );
+            window_[i] = SDL_CreateWindow( "RetroFE", windowWidth_[i], windowHeight_[i], windowFlags );
+            if ( window_[i] != NULL )
+            {
+                SDL_SetWindowPosition(
+                    window_[i],
+                    SDL_WINDOWPOS_CENTERED_DISPLAY( displayID ),
+                    SDL_WINDOWPOS_CENTERED_DISPLAY( displayID )
+                );
+            }
 
             if ( window_[i] == NULL )
             {
@@ -207,7 +251,7 @@ bool SDL::initialize( Configuration &config )
             }
             else
             {
-                renderer_[i] = SDL_CreateRenderer( window_[i], -1, SDL_RENDERER_ACCELERATED );
+                renderer_[i] = SDL_CreateRenderer( window_[i], NULL );
                 if ( renderer_[i] == NULL )
                 {
                     std::string error = SDL_GetError( );
@@ -218,10 +262,6 @@ bool SDL::initialize( Configuration &config )
         }
     }
 
-    if ( SDL_SetHint( SDL_HINT_RENDER_SCALE_QUALITY, "1") != SDL_TRUE )
-    {
-        Logger::write( Logger::ZONE_ERROR, "SDL", "Improve scale quality. Continuing with low-quality settings." );
-    }
 
     bool minimize_on_focus_loss_;
     if ( config.getProperty( "minimize_on_focus_loss", minimize_on_focus_loss_ ) )
@@ -245,10 +285,45 @@ bool SDL::initialize( Configuration &config )
         return false;
     }
 
-    if ( Mix_OpenAudio( audioRate, audioFormat, audioChannels, audioBuffers ) == -1 )
+    // Initialise SDL3_mixer. Audio failure remains non-fatal.
+    if ( MIX_Init( ) )
     {
-        std::string error = Mix_GetError( );
-        Logger::write( Logger::ZONE_WARNING, "SDL", "Audio initialize failed: " + error );
+        mixerInitialized_ = true;
+
+        SDL_AudioSpec audioSpec;
+        audioSpec.format = SDL_AUDIO_S16;
+        audioSpec.channels = 1;
+        audioSpec.freq = 22050;
+
+        mixer_ = MIX_CreateMixerDevice(
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+            &audioSpec
+        );
+
+        if ( mixer_ == NULL )
+        {
+            Logger::write(
+                Logger::ZONE_WARNING,
+                "SDL",
+                "Audio initialize failed: " + std::string( SDL_GetError( ) )
+            );
+        }
+        else
+        {
+            Logger::write(
+                Logger::ZONE_INFO,
+                "SDL",
+                "Audio initialized: 22.05 kHz, signed 16-bit, mono"
+            );
+        }
+    }
+    else
+    {
+        Logger::write(
+            Logger::ZONE_WARNING,
+            "SDL",
+            "SDL3_mixer initialization failed: " + std::string( SDL_GetError( ) )
+        );
     }
 
     return true;
@@ -262,8 +337,17 @@ bool SDL::deInitialize( )
     std::string error = SDL_GetError( );
     Logger::write( Logger::ZONE_INFO, "SDL", "DeInitializing" );
 
-    Mix_CloseAudio( );
-    Mix_Quit( );
+    if ( mixer_ != NULL )
+    {
+        MIX_DestroyMixer( mixer_ );
+        mixer_ = NULL;
+    }
+
+    if ( mixerInitialized_ )
+    {
+        MIX_Quit( );
+        mixerInitialized_ = false;
+    }
 
     if ( mutex_ )
     {
@@ -297,7 +381,7 @@ bool SDL::deInitialize( )
     windowHeight_.clear( );
     fullscreen_.clear( );
 
-    SDL_ShowCursor( SDL_TRUE );
+    SDL_ShowCursor( );
 
     SDL_Quit( );
 
@@ -313,9 +397,15 @@ SDL_Renderer* SDL::getRenderer( int index )
 
 
 // Get the mutex
-SDL_mutex* SDL::getMutex( )
+SDL_Mutex* SDL::getMutex( )
 {
     return mutex_;
+}
+
+// Get the SDL3_mixer mixer
+MIX_Mixer* SDL::getMixer( )
+{
+    return mixer_;
 }
 
 
@@ -392,11 +482,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
     {
         srcRect.x = 0;
         srcRect.y = 0;
-        int w = 0;
-        int h = 0;
-        SDL_QueryTexture(texture, NULL, NULL, &w, &h);
-        srcRect.w = w;
-        srcRect.h = h;
+        float textureWidth = 0.0f;
+        float textureHeight = 0.0f;
+        SDL_GetTextureSize(texture, &textureWidth, &textureHeight);
+        srcRect.w = static_cast<int>(textureWidth);
+        srcRect.h = static_cast<int>(textureHeight);
     }
 
     // Define the scale
@@ -478,11 +568,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
             {
                 dstRect.y += windowHeight_[viewInfo.Monitor] / 2;
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_NONE );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_NONE );
                 dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                 dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                 angle    += 180;
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_NONE );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_NONE );
             }
         }
         else
@@ -494,11 +584,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                 dstRect.y = tmp - dstRect.h/2 + dstRect.w/2;
                 angle    += 90;
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_NONE );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_NONE );
                 dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                 dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                 angle    += 180;
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_NONE );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_NONE );
             }
         }
     }
@@ -525,7 +615,7 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
         if ( srcRect.h > 0 && srcRect.w > 0 )
         {
             SDL_SetTextureAlphaMod( texture, static_cast<char>( alpha * 255 ) );
-            SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_NONE );
+            renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_NONE );
         }
     }
 
@@ -611,11 +701,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                 {
                     dstRect.y += windowHeight_[viewInfo.Monitor] / 2;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                 }
             }
             else
@@ -627,11 +717,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                     dstRect.y = tmp - dstRect.h/2 + dstRect.w/2;
                     angle    += 90;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                 }
             }
         }
@@ -658,7 +748,7 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
             if ( srcRect.h > 0 && srcRect.w > 0 )
             {
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
             }
         }
     }
@@ -745,11 +835,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                 {
                     dstRect.y += windowHeight_[viewInfo.Monitor] / 2;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                 }
             }
             else
@@ -761,11 +851,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                     dstRect.y = tmp - dstRect.h/2 + dstRect.w/2;
                     angle    += 90;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
                 }
             }
         }
@@ -792,7 +882,7 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
             if ( srcRect.h > 0 && srcRect.w > 0 )
             {
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_VERTICAL );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_VERTICAL );
             }
         }
     }
@@ -879,11 +969,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                 {
                     dstRect.y += windowHeight_[viewInfo.Monitor] / 2;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                 }
             }
             else
@@ -895,11 +985,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                     dstRect.y = tmp - dstRect.h/2 + dstRect.w/2;
                     angle    += 90;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                 }
             }
         }
@@ -926,7 +1016,7 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
             if ( srcRect.h > 0 && srcRect.w > 0 )
             {
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
             }
         }
     }
@@ -1013,11 +1103,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                 {
                     dstRect.y += windowHeight_[viewInfo.Monitor] / 2;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                 }
             }
             else
@@ -1029,11 +1119,11 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
                     dstRect.y = tmp - dstRect.h/2 + dstRect.w/2;
                     angle    += 90;
                     SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                     dstRect.x = windowWidth_[viewInfo.Monitor] - dstRect.x - dstRect.w;
                     dstRect.y = windowHeight_[viewInfo.Monitor] - dstRect.y - dstRect.h;
                     angle    += 180;
-                    SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                    renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
                 }
             }
         }
@@ -1060,7 +1150,7 @@ bool SDL::renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect
             if ( srcRect.h > 0 && srcRect.w > 0 )
             {
                 SDL_SetTextureAlphaMod( texture, static_cast<char>( viewInfo.ReflectionAlpha * alpha * 255 ) );
-                SDL_RenderCopyEx( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, NULL, SDL_FLIP_HORIZONTAL );
+                renderTextureRotatedCompat( renderer_[viewInfo.Monitor], texture, &srcRect, &dstRect, angle, SDL_FLIP_HORIZONTAL );
             }
         }
     }

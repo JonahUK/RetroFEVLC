@@ -17,8 +17,8 @@
 
 #include "Component/Image.h"
 #include "FontCache.h"
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_mixer.h>
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 #include <rapidxml.hpp>
 #include <vector>
 

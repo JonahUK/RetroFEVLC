@@ -16,7 +16,7 @@
 #pragma once
 
 #include "Component.h"
-#include <SDL2/SDL.h>
+#include <SDL3/SDL.h>
 #include <string>
 #include <vector>
 #include <webp/demux.h>

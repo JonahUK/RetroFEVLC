@@ -13,11 +13,11 @@ void KeyboardHandler::reset()
 
 bool KeyboardHandler::update(SDL_Event &e)
 {
-    if(e.type != SDL_KEYUP && e.type != SDL_KEYDOWN) return false;
+    if(e.type != SDL_EVENT_KEY_UP && e.type != SDL_EVENT_KEY_DOWN) return false;
 
-    if(e.key.keysym.scancode == scancode_) 
+    if(e.key.scancode == scancode_)
     {
-        pressed_ = (e.type == SDL_KEYDOWN);
+        pressed_ = (e.type == SDL_EVENT_KEY_DOWN);
         return true;
     }
 
@@ -31,6 +31,6 @@ bool KeyboardHandler::pressed()
 
 void KeyboardHandler::updateKeystate()
 {
-	const Uint8 *state = SDL_GetKeyboardState(NULL);
+	const bool *state = SDL_GetKeyboardState(NULL);
 	pressed_ = state[scancode_];
 }

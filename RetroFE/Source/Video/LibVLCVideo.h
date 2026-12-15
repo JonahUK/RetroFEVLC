@@ -21,7 +21,7 @@
 #include "IVideo.h"
 #include <vector>
 #include <string>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <vlc/vlc.h>
 
 class LibVLCVideo : public IVideo

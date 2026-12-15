@@ -33,6 +33,46 @@
 
 namespace
 {
+    // Convert integer rectangles to SDL3 floating-point rectangles.
+    static bool renderTextureCompat(SDL_Renderer *renderer, SDL_Texture *texture,
+                                    const SDL_Rect *src, const SDL_Rect *dst)
+    {
+        SDL_FRect srcF;
+        SDL_FRect dstF;
+        const SDL_FRect *srcPtr = NULL;
+        const SDL_FRect *dstPtr = NULL;
+
+        if (src)
+        {
+            srcF = {
+                static_cast<float>(src->x), static_cast<float>(src->y),
+                static_cast<float>(src->w), static_cast<float>(src->h)
+            };
+            srcPtr = &srcF;
+        }
+
+        if (dst)
+        {
+            dstF = {
+                static_cast<float>(dst->x), static_cast<float>(dst->y),
+                static_cast<float>(dst->w), static_cast<float>(dst->h)
+            };
+            dstPtr = &dstF;
+        }
+
+        return SDL_RenderTexture(renderer, texture, srcPtr, dstPtr);
+    }
+
+    static bool renderFillRectCompat(SDL_Renderer *renderer, const SDL_Rect *rect)
+    {
+        SDL_FRect rectF = {
+            static_cast<float>(rect->x), static_cast<float>(rect->y),
+            static_cast<float>(rect->w), static_cast<float>(rect->h)
+        };
+
+        return SDL_RenderFillRect(renderer, &rectF);
+    }
+
 
     // ------------------------------------------------------------------
     // Built-in 5x7 bitmap font. Only upper case letters are provided; text
@@ -326,13 +366,14 @@ void SearchOverlay::open( const std::vector<SearchMatcher::Entry> &entries )
 
     if ( !active_ )
     {
-        textWasActive_ = ( SDL_IsTextInputActive( ) == SDL_TRUE );
+        textInputWindow_ = SDL_GetKeyboardFocus();
+        textWasActive_ = textInputWindow_ ? SDL_TextInputActive( textInputWindow_ ) : false;
     }
-    SDL_StartTextInput( );
+    if ( textInputWindow_ ) SDL_StartTextInput( textInputWindow_ );
 
     // Ignore characters produced by the key that opened the overlay.
-    SDL_FlushEvent( SDL_TEXTINPUT );
-    SDL_FlushEvent( SDL_TEXTEDITING );
+    SDL_FlushEvent( SDL_EVENT_TEXT_INPUT );
+    SDL_FlushEvent( SDL_EVENT_TEXT_EDITING );
     openTicks_ = SDL_GetTicks( );
 
     active_ = true;
@@ -364,8 +405,9 @@ void SearchOverlay::finish( Outcome outcome )
 {
     if ( active_ && !textWasActive_ )
     {
-        SDL_StopTextInput( );
+        if ( textInputWindow_ ) SDL_StopTextInput( textInputWindow_ );
     }
+    textInputWindow_ = NULL;
     active_ = false;
     closing_ = false;
     outcome_ = outcome;
@@ -486,35 +528,35 @@ void SearchOverlay::handleEvent( SDL_Event &e, UserInput &input )
 
     switch ( e.type )
     {
-        case SDL_QUIT:
+        case SDL_EVENT_QUIT:
             cancel( );
             break;
 
         // Events that only change the input state
-        case SDL_JOYDEVICEADDED:
-        case SDL_JOYDEVICEREMOVED:
-        case SDL_JOYBUTTONUP:
-        case SDL_MOUSEBUTTONUP:
+        case SDL_EVENT_JOYSTICK_ADDED:
+        case SDL_EVENT_JOYSTICK_REMOVED:
+        case SDL_EVENT_JOYSTICK_BUTTON_UP:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
             input.update( e );
             break;
 
-        case SDL_KEYUP:
-            // SDL_TEXTINPUT always arrives right after its SDL_KEYDOWN, i.e.
+        case SDL_EVENT_KEY_UP:
+            // SDL_EVENT_TEXT_INPUT always arrives right after its SDL_EVENT_KEY_DOWN, i.e.
             // before the key is released.
             suppressText_ = false;
             input.update( e );
             break;
 
         // Joystick / mouse events that may trigger a configured control
-        case SDL_JOYAXISMOTION:
-        case SDL_JOYBUTTONDOWN:
-        case SDL_JOYHATMOTION:
-        case SDL_MOUSEBUTTONDOWN:
+        case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        case SDL_EVENT_JOYSTICK_HAT_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
             input.update( e );
             dispatchMapped( input, false );
             break;
 
-        case SDL_KEYDOWN:
+        case SDL_EVENT_KEY_DOWN:
         {
             bool repeat = ( e.key.repeat != 0 );
             input.update( e );
@@ -523,7 +565,7 @@ void SearchOverlay::handleEvent( SDL_Event &e, UserInput &input )
             // mapped handler would fire first and do nothing (with the OK key
             // highlighted). Handle Enter explicitly BEFORE mapped dispatch so
             // a plain keyboard Enter always commits the query.
-            SDL_Keycode sym = e.key.keysym.sym;
+            SDL_Keycode sym = e.key.key;
             bool acted = false;
             if ( ( sym == SDLK_RETURN || sym == SDLK_KP_ENTER ) && !repeat )
             {
@@ -540,13 +582,13 @@ void SearchOverlay::handleEvent( SDL_Event &e, UserInput &input )
             }
             // A key that did something must not also type its character.
             // Only keys that produce a character are followed by an
-            // SDL_TEXTINPUT event (not Backspace, Enter, arrows, ...), so
+            // SDL_EVENT_TEXT_INPUT event (not Backspace, Enter, arrows, ...), so
             // only those need the next text event dropped.
             suppressText_   = acted && sym >= 32 && sym < 127;
             break;
         }
 
-        case SDL_TEXTINPUT:
+        case SDL_EVENT_TEXT_INPUT:
         {
             if ( suppressText_ )
             {
@@ -1137,7 +1179,7 @@ int SearchOverlay::textW( const std::string &s, int px, bool bold )
     {
         int w = 0;
         int h = 0;
-        if ( TTF_SizeUTF8( font, s.c_str( ), &w, &h ) == 0 ) return w;
+        if ( TTF_GetStringSize( font, s.c_str( ), 0, &w, &h ) ) return w;
         return 0;
     }
 
@@ -1151,7 +1193,7 @@ int SearchOverlay::textW( const std::string &s, int px, bool bold )
 int SearchOverlay::textH( int px, bool bold )
 {
     TTF_Font *font = getFont( px, bold );
-    if ( font ) return TTF_FontHeight( font );
+    if ( font ) return TTF_GetFontHeight( font );
     return 7 * bitmapScale( px );
 }
 
@@ -1203,7 +1245,7 @@ void SearchOverlay::drawBitmapText( int x, int y, int scale, const std::string &
     std::string d = decodeText( s );
     if ( d.empty( ) ) return;
 
-    std::vector<SDL_Rect> rects;
+    std::vector<SDL_FRect> rects;
     rects.reserve( d.size( ) * 16 );
     for ( size_t i = 0; i < d.size( ); ++i )
     {
@@ -1218,11 +1260,11 @@ void SearchOverlay::drawBitmapText( int x, int y, int scale, const std::string &
             {
                 if ( g->rows[row][col] == '1' )
                 {
-                    SDL_Rect px;
-                    px.x = gx + col * scale;
-                    px.y = y + row * scale;
-                    px.w = scale;
-                    px.h = scale;
+                    SDL_FRect px;
+                    px.x = static_cast<float>( gx + col * scale );
+                    px.y = static_cast<float>( y + row * scale );
+                    px.w = static_cast<float>( scale );
+                    px.h = static_cast<float>( scale );
                     rects.push_back( px );
                 }
             }
@@ -1267,13 +1309,13 @@ void SearchOverlay::text( int x, int y, int px, bool bold, const std::string &s,
         tt.h   = 0;
 
         SDL_Color white = rgb( 255, 255, 255 );
-        SDL_Surface *surface = TTF_RenderUTF8_Blended( font, s.c_str( ), white );
+        SDL_Surface *surface = TTF_RenderText_Blended( font, s.c_str( ), 0, white );
         if ( surface )
         {
             tt.tex = SDL_CreateTextureFromSurface( rend_, surface );
             tt.w   = surface->w;
             tt.h   = surface->h;
-            SDL_FreeSurface( surface );
+            SDL_DestroySurface( surface );
             if ( tt.tex ) SDL_SetTextureBlendMode( tt.tex, SDL_BLENDMODE_BLEND );
         }
         it = textCache_.insert( std::make_pair( key, tt ) ).first;
@@ -1288,7 +1330,7 @@ void SearchOverlay::text( int x, int y, int px, bool bold, const std::string &s,
     dst.h = it->second.h;
     SDL_SetTextureColorMod( it->second.tex, c.r, c.g, c.b );
     SDL_SetTextureAlphaMod( it->second.tex, static_cast<Uint8>( alpha ) );
-    SDL_RenderCopy( rend_, it->second.tex, NULL, &dst );
+    renderTextureCompat( rend_, it->second.tex, NULL, &dst );
 }
 
 
@@ -1323,7 +1365,7 @@ void SearchOverlay::rect( int x, int y, int w, int h, SDL_Color c, int alpha )
     r.w = w;
     r.h = h;
     SDL_SetRenderDrawColor( rend_, c.r, c.g, c.b, static_cast<Uint8>( alpha ) );
-    SDL_RenderFillRect( rend_, &r );
+    renderFillRectCompat( rend_, &r );
 }
 
 
@@ -1401,13 +1443,13 @@ void SearchOverlay::rrect( int x, int y, int w, int h, int radius, SDL_Color c, 
     src.w = src.h = dst.w = dst.h = r;
 
     src.x = 0; src.y = 0; dst.x = x;         dst.y = y;
-    SDL_RenderCopy( rend_, disc, &src, &dst );
+    renderTextureCompat( rend_, disc, &src, &dst );
     src.x = r; src.y = 0; dst.x = x + w - r; dst.y = y;
-    SDL_RenderCopy( rend_, disc, &src, &dst );
+    renderTextureCompat( rend_, disc, &src, &dst );
     src.x = 0; src.y = r; dst.x = x;         dst.y = y + h - r;
-    SDL_RenderCopy( rend_, disc, &src, &dst );
+    renderTextureCompat( rend_, disc, &src, &dst );
     src.x = r; src.y = r; dst.x = x + w - r; dst.y = y + h - r;
-    SDL_RenderCopy( rend_, disc, &src, &dst );
+    renderTextureCompat( rend_, disc, &src, &dst );
 }
 
 
@@ -1532,7 +1574,7 @@ void SearchOverlay::drawStatusBox( int w, int h )
     int   cy    = by + bh / 2;
     int   ring  = spin / 2 - u / 3;
     int   dot   = imax( 2, u / 3 );
-    Uint32 tick = SDL_GetTicks( ) / 90;
+    Uint64 tick = SDL_GetTicks( ) / 90;
     for ( int i = 0; i < 8; ++i )
     {
         float a  = 6.2831853f * static_cast<float>( i ) / 8.0f;
@@ -1555,7 +1597,7 @@ void SearchOverlay::draw( SDL_Renderer *r )
 
     int w = 0;
     int h = 0;
-    SDL_GetRendererOutputSize( r, &w, &h );
+    if ( !SDL_GetCurrentRenderOutputSize( r, &w, &h ) ) return;
     if ( w <= 0 || h <= 0 ) return;
 
     rend_ = r;
@@ -1569,7 +1611,7 @@ void SearchOverlay::draw( SDL_Renderer *r )
     fade_ = 255;
     if ( active_ )
     {
-        Uint32 elapsed = SDL_GetTicks( ) - openTicks_;
+        Uint64 elapsed = SDL_GetTicks( ) - openTicks_;
         if ( elapsed < 180 )
         {
             float t = static_cast<float>( elapsed ) / 180.0f;

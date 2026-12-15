@@ -123,7 +123,7 @@ if args.os == 'windows':
     if(hasattr(args, 'compiler') and args.compiler == 'mingw'):
       src_exe = os.path.join(base_path, 'RetroFE', 'Build', 'retrofe.exe')
     else:
-      src_exe = os.path.join(base_path, 'RetroFE', 'Build', 'Release', 'retrofe.exe')
+      src_exe = os.path.join(base_path, 'RetroFE', 'Build-x64', 'Release', 'retrofe.exe')
       
     if args.vlc_x64:
       build_dir = args.build_dir
@@ -170,50 +170,49 @@ if args.os == 'windows':
         shutil.copy2(path, os.path.join(core_path, os.path.basename(path)))
         print('x64 DLL: ' + os.path.basename(path) + ' <- ' + path)
 
+
+      # Never package SDL2 DLLs from the build output.
       for dll in glob.glob(os.path.join(runtime_path, '*.dll')):
+        if os.path.basename(dll).lower().startswith('sdl2'):
+          print('Skipping legacy SDL2 DLL: ' + dll)
+          continue
         stage_dll(dll)
 
-      # Search only for specific required runtime libraries. Prefer explicitly
-      # marked x64 folders; never silently choose an x86 build.
-      # SDL2_image and SDL2_mixer depend on these additional codecs. Missing
-      # codec DLLs can leave Aeon Nox artwork/UI elements blank even when the
-      # executable, search and LibVLC video playback otherwise work.
-      required = [
-          'SDL2.dll', 'SDL2_image.dll', 'SDL2_mixer.dll',
-          'SDL2_ttf.dll', 'libfreetype-6.dll', 'zlib1.dll',
-          'libFLAC-8.dll', 'libjpeg-9.dll', 'libmodplug-1.dll',
-          'libmpg123-0.dll', 'libogg-0.dll', 'libopus-0.dll',
-          'libopusfile-0.dll', 'libpng16-16.dll', 'libtiff-5.dll',
-          'libvorbis-0.dll', 'libvorbisfile-3.dll', 'libwebp-7.dll',
-      ]
+      # Stage SDL3 runtime DLLs only from their designated x64 packages.
+      # Existing output files and --runtime-core cannot override these sources.
       thirdparty = os.path.join(base_path, 'RetroFE', 'ThirdParty')
-      for name in required:
-        dst = os.path.join(core_path, name)
-        if os.path.isfile(dst) and pe_machine(dst) == 0x8664:
-          continue
-        if os.path.isfile(dst):
-          os.remove(dst)  # Wrong-architecture DLL cannot be retained.
-        matches = []
-        for dirpath, _, filenames in os.walk(thirdparty):
-          if name.lower() in (f.lower() for f in filenames):
-            for filename in filenames:
-              if filename.lower() == name.lower():
-                path = os.path.join(dirpath, filename)
-                if pe_machine(path) == 0x8664:
-                  matches.append(path)
-        def rank(path):
-          normalized = path.replace('\\', '/').lower()
-          is_explicit_x64 = any(part in ('x64', 'win64', 'amd64', 'zlib-x64', 'freetype-x64') for part in normalized.split('/'))
-          return (not is_explicit_x64, len(path), path.lower())
-        matches.sort(key=rank)
-        if matches:
-          stage_dll(matches[0])
-        elif args.runtime_core and os.path.isfile(os.path.join(args.runtime_core, name)):
-          stage_dll(os.path.join(args.runtime_core, name))
-        else:
-          raise RuntimeError('Missing x64 runtime DLL: ' + name +
-                             '. Add it to ThirdParty or supply --runtime-core <known-good-core>.')
+      required_sources = [
+          ('SDL3.dll', 'SDL3-3.4.22/lib/x64/SDL3.dll'),
+          ('SDL3_image.dll', 'SDL3_image-3.4.10/lib/x64/SDL3_image.dll'),
+          ('SDL3_mixer.dll', 'SDL3_mixer-3.2.6/lib/x64/SDL3_mixer.dll'),
+          ('SDL3_ttf.dll', 'SDL3_ttf-3.2.2/lib/x64/SDL3_ttf.dll'),
+          ('libavif-16.dll', 'SDL3_image-3.4.10/lib/x64/optional/libavif-16.dll'),
+          ('libpng16-16.dll', 'SDL3_image-3.4.10/lib/x64/optional/libpng16-16.dll'),
+          ('libtiff-6.dll', 'SDL3_image-3.4.10/lib/x64/optional/libtiff-6.dll'),
+          ('libwebp-7.dll', 'SDL3_image-3.4.10/lib/x64/optional/libwebp-7.dll'),
+          ('libwebpdemux-2.dll', 'SDL3_image-3.4.10/lib/x64/optional/libwebpdemux-2.dll'),
+          ('libwebpmux-3.dll', 'SDL3_image-3.4.10/lib/x64/optional/libwebpmux-3.dll'),
+          ('libgme.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libgme.dll'),
+          ('libogg-0.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libogg-0.dll'),
+          ('libopus-0.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libopus-0.dll'),
+          ('libopusfile-0.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libopusfile-0.dll'),
+          ('libwavpack-1.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libwavpack-1.dll'),
+          ('libxmp.dll', 'SDL3_mixer-3.2.6/lib/x64/optional/libxmp.dll'),
+          ('zlib.dll', 'zlib-x64/bin/zlib.dll'),
+      ]
 
+      for name, relative_source in required_sources:
+        source = os.path.join(thirdparty, *relative_source.split('/'))
+        if not os.path.isfile(source):
+          raise RuntimeError('Missing required SDL3 runtime DLL source: ' + source)
+        stage_dll(source)
+
+      # Remove any stale SDL2 runtime DLLs already present in the package core.
+      for filename in os.listdir(core_path):
+        if filename.lower().startswith('sdl2') and filename.lower().endswith('.dll'):
+          stale_path = os.path.join(core_path, filename)
+          os.remove(stale_path)
+          print('Removed stale SDL2 DLL from package: ' + stale_path)
       plugins_src = os.path.join(runtime_path, 'plugins')
       plugins_dst = os.path.join(core_path, 'plugins')
 
