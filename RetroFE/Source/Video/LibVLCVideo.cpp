@@ -25,7 +25,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <vlc/vlc.h>
@@ -211,7 +211,7 @@ bool LibVLCVideo::stop()
         libvlc_audio_set_mute(mediaPlayer, 1);
         libvlc_media_player_stop(mediaPlayer);
         libvlc_state_t state;
-        const Uint32 deadline = SDL_GetTicks() + 2000;
+        const Uint64 deadline = SDL_GetTicks() + 2000;
         do {
             state = libvlc_media_player_get_state(mediaPlayer);
             if (state != libvlc_Stopped && state != libvlc_Ended && state != libvlc_Error) {
@@ -339,8 +339,16 @@ bool LibVLCVideo::play(std::string file)
 
     if (hasVideo && width_ > 0 && height_ > 0) {
         if (ctx.texture) {
-            int w, h;
-            SDL_QueryTexture(ctx.texture, NULL, NULL, &w, &h);
+            float textureWidth = 0.0f;
+            float textureHeight = 0.0f;
+
+            if (!SDL_GetTextureSize(ctx.texture, &textureWidth, &textureHeight)) {
+                textureWidth = 0.0f;
+                textureHeight = 0.0f;
+            }
+
+            const int w = static_cast<int>(textureWidth);
+            const int h = static_cast<int>(textureHeight);
             Logger::write(Logger::ZONE_DEBUG, "Video", "Existing texture size: " + std::to_string(w) + "x" + std::to_string(h));
             if (w != width_ || h != height_) {
                 SDL_DestroyTexture(ctx.texture);
@@ -603,7 +611,7 @@ void* LibVLCVideo::lock(void* data, void** p_pixels) {
         return nullptr;
     }
     int pitch;
-    if (SDL_LockTexture(self->ctx.texture, NULL, (void**)&self->ctx.pixels, &pitch) != 0) {
+    if (!SDL_LockTexture(self->ctx.texture, NULL, (void**)&self->ctx.pixels, &pitch)) {
         Logger::write(Logger::ZONE_ERROR, "Video", "Error locking texture: " + std::string(SDL_GetError()));
         SDL_UnlockMutex(SDL::getMutex());
         return nullptr;

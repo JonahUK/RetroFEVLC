@@ -16,12 +16,6 @@ set(SQLITE3_ROOT "${RETROFE_THIRD_PARTY_DIR}/sqlite3")
 set(RAPIDXML_ROOT "${RETROFE_THIRD_PARTY_DIR}/rapidxml-1.13")
 
 if(WIN32)
-if(MSVC)
-	set(SDL2_ROOT "${RETROFE_THIRD_PARTY_DIR}/SDL2-2.0.14")
-	set(SDL2_IMAGE_ROOT "${RETROFE_THIRD_PARTY_DIR}/SDL2_image-2.0.5")
-	set(SDL2_MIXER_ROOT "${RETROFE_THIRD_PARTY_DIR}/SDL2_mixer-2.0.4")
-	set(SDL2_TTF_ROOT "${RETROFE_THIRD_PARTY_DIR}/SDL2_ttf-2.0.15")
-endif()
 
 
   
@@ -30,56 +24,51 @@ if(MSVC)
 endif()
 endif()
 
-if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-    # The bundled FindSDL modules may otherwise select Win32 libraries.
-    # Set only missing cache values; existing explicit -D overrides win.
-    set(_sdl_lib_root "${RETROFE_THIRD_PARTY_DIR}")
-    foreach(_pair
-        "SDL2MAIN_LIBRARY|SDL2-2.0.14/lib/x64/SDL2main.lib"
-        "SDL2_LIBRARY|SDL2-2.0.14/lib/x64/SDL2.lib"
-        "SDL2_IMAGE_LIBRARY|SDL2_image-2.0.5/lib/x64/SDL2_image.lib"
-        "SDL2_MIXER_LIBRARY|SDL2_mixer-2.0.4/lib/x64/SDL2_mixer.lib"
-        "SDL2_TTF_LIBRARY|SDL2_ttf-2.0.15/lib/x64/SDL2_ttf.lib"
-        "ZLIB_LIBRARY_RELEASE|zlib-x64/lib/zlibstatic.lib")
-        string(REPLACE "|" ";" _parts "${_pair}")
-        list(GET _parts 0 _key)
-        list(GET _parts 1 _rel)
-        if(NOT DEFINED ${_key} OR "${${_key}}" MATCHES "-NOTFOUND$")
-            if(EXISTS "${_sdl_lib_root}/${_rel}")
-                set(${_key} "${_sdl_lib_root}/${_rel}" CACHE FILEPATH "Bundled MSVC x64 library")
-            endif()
-        endif()
-    endforeach()
-    if(NOT DEFINED ZLIB_LIBRARY_DEBUG)
-        set(ZLIB_LIBRARY_DEBUG "ZLIB_LIBRARY_DEBUG-NOTFOUND" CACHE FILEPATH "Optional debug zlib")
-    endif()
-endif()
 
 if(WIN32)
-	find_package(SDL2 REQUIRED)
-	find_package(SDL2_image REQUIRED)
-	find_package(SDL2_mixer REQUIRED)
-	find_package(SDL2_ttf REQUIRED)
+    # Use the bundled SDL3 development packages.
+    set(SDL3_DIR "${RETROFE_THIRD_PARTY_DIR}/SDL3-3.4.22/cmake")
+    set(SDL3_image_DIR "${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/cmake")
+    set(SDL3_mixer_DIR "${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/cmake")
+    set(SDL3_ttf_DIR "${RETROFE_THIRD_PARTY_DIR}/SDL3_ttf-3.2.2/cmake")
+
+    find_package(SDL3 REQUIRED CONFIG)
+    find_package(SDL3_image REQUIRED CONFIG)
+    find_package(SDL3_mixer REQUIRED CONFIG)
+    find_package(SDL3_ttf REQUIRED CONFIG)
+
+    set(RETROFE_SDL_TARGETS
+        SDL3::SDL3
+        SDL3_image::SDL3_image
+        SDL3_mixer::SDL3_mixer
+        SDL3_ttf::SDL3_ttf
+    )
+
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(ZLIB_INCLUDE_DIR "${RETROFE_THIRD_PARTY_DIR}/zlib-x64/include")
         set(ZLIB_LIBRARY_RELEASE "${RETROFE_THIRD_PARTY_DIR}/zlib-x64/lib/zlib.lib")
+        set(ZLIB_LIBRARY_DEBUG "ZLIB_LIBRARY_DEBUG-NOTFOUND" CACHE FILEPATH "Optional debug zlib")
     endif()
+
     find_package(ZLIB REQUIRED)
 else()
-	include(FindPkgConfig)
-	pkg_search_module(SDL2 REQUIRED sdl2)
-	pkg_search_module(SDL2_IMAGE REQUIRED SDL2_image)
-	pkg_search_module(SDL2_MIXER REQUIRED SDL2_mixer)
-	pkg_search_module(SDL2_TTF REQUIRED SDL2_ttf)
-	pkg_search_module(ZLIB REQUIRED zlib)
-	find_package(Threads REQUIRED)
+    include(FindPkgConfig)
 
-if(APPLE)
-	find_package(SDL2 REQUIRED)
+    pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
+    pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image)
+    pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer)
+    pkg_check_modules(SDL3_TTF REQUIRED IMPORTED_TARGET sdl3-ttf)
+
+    set(RETROFE_SDL_TARGETS
+        PkgConfig::SDL3
+        PkgConfig::SDL3_IMAGE
+        PkgConfig::SDL3_MIXER
+        PkgConfig::SDL3_TTF
+    )
+
+    pkg_search_module(ZLIB REQUIRED zlib)
+    find_package(Threads REQUIRED)
 endif()
-endif()
-
-
 # LibVLC 3.x Windows SDK/runtime, kept under RetroFE/ThirdParty/VLC.
 # VLC_ROOT can be overridden for custom layouts, but no absolute path is required.
 if(WIN32)
@@ -122,10 +111,6 @@ set(RETROFE_INCLUDE_DIRS
     ${RETROFE_APNG_CONFIG_DIR}
     ${RETROFE_WEBP_INCLUDE_DIR}
     ${LIBVLC_INCLUDE_DIR}
-	"${SDL2_INCLUDE_DIRS}"
-	"${SDL2_IMAGE_INCLUDE_DIRS}"
-	"${SDL2_MIXER_INCLUDE_DIRS}"
-	"${SDL2_TTF_INCLUDE_DIRS}"
 	"${ZLIB_INCLUDE_DIRS}"
 	"${SQLITE3_ROOT}"
 	"${RAPIDXML_ROOT}"
@@ -140,10 +125,6 @@ set(RETROFE_LIBRARIES
     "${RETROFE_WEBP_LIBRARY_DIR}/libwebp.lib"
     "${RETROFE_WEBP_LIBRARY_DIR}/libwebpdemux.lib"
     ${LIBVLC_LIBRARY}
-	${SDL2_LIBRARIES}
-	${SDL2_IMAGE_LIBRARIES}
-	${SDL2_MIXER_LIBRARIES}
-	${SDL2_TTF_LIBRARIES}
 	${ZLIB_LIBRARIES}
 )
 
@@ -266,7 +247,7 @@ set(LIBRARY_OUTPUT_PATH "${CMAKE_BINARY_DIR}" CACHE PATH "Build directory" FORCE
 
 include_directories(${RETROFE_INCLUDE_DIRS})
 add_executable(retrofe  ${RETROFE_SOURCES} ${RETROFE_HEADERS})
-target_link_libraries(retrofe ${RETROFE_LIBRARIES})
+target_link_libraries(retrofe ${RETROFE_LIBRARIES} ${RETROFE_SDL_TARGETS})
 if(NOT WIN32)
     target_link_libraries(retrofe PkgConfig::LIBVLC)
 endif()
@@ -283,30 +264,39 @@ if(WIN32)
         COMMENT "Deploying LibVLC runtime and plugins"
         VERBATIM)
 
-    # Stage x64 SDL and supporting DLLs beside retrofe.exe when available.
-    # Package.py also resolves dependencies from ThirdParty and checks PE bitness.
+    # Stage SDL3 and its supporting runtime DLLs from their exact x64 packages.
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-        foreach(_dll_name SDL2.dll SDL2_image.dll SDL2_mixer.dll SDL2_ttf.dll
-                          libfreetype-6.dll zlib1.dll zlib.dll)
-            file(GLOB_RECURSE _dll_candidates LIST_DIRECTORIES FALSE
-                "${RETROFE_THIRD_PARTY_DIR}/*/${_dll_name}")
-            set(_chosen_dll "")
-            foreach(_candidate IN LISTS _dll_candidates)
-                string(REPLACE "\\" "/" _normalized "${_candidate}")
-                if(_normalized MATCHES "[/](x64|win64|amd64)[/]" OR
-                   _normalized MATCHES "[/](zlib-x64|freetype-x64)[/]")
-                    set(_chosen_dll "${_candidate}")
-                    break()
-                endif()
-            endforeach()
-            if(_chosen_dll)
-                add_custom_command(TARGET retrofe POST_BUILD
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "${_chosen_dll}" "$<TARGET_FILE_DIR:retrofe>/${_dll_name}"
-                    VERBATIM)
-            else()
-                message(STATUS "Runtime DLL ${_dll_name} not found under an x64 ThirdParty directory; packager will validate dependencies")
+        foreach(_dll_spec IN ITEMS
+            "SDL3.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3-3.4.22/lib/x64/SDL3.dll"
+            "SDL3_image.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/SDL3_image.dll"
+            "SDL3_mixer.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/SDL3_mixer.dll"
+            "SDL3_ttf.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_ttf-3.2.2/lib/x64/SDL3_ttf.dll"
+            "libavif-16.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libavif-16.dll"
+            "libpng16-16.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libpng16-16.dll"
+            "libtiff-6.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libtiff-6.dll"
+            "libwebp-7.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libwebp-7.dll"
+            "libwebpdemux-2.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libwebpdemux-2.dll"
+            "libwebpmux-3.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_image-3.4.10/lib/x64/optional/libwebpmux-3.dll"
+            "libgme.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libgme.dll"
+            "libogg-0.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libogg-0.dll"
+            "libopus-0.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libopus-0.dll"
+            "libopusfile-0.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libopusfile-0.dll"
+            "libwavpack-1.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libwavpack-1.dll"
+            "libxmp.dll|${RETROFE_THIRD_PARTY_DIR}/SDL3_mixer-3.2.6/lib/x64/optional/libxmp.dll"
+            "zlib.dll|${RETROFE_THIRD_PARTY_DIR}/zlib-x64/bin/zlib.dll"
+        )
+            string(REPLACE "|" ";" _dll_parts "${_dll_spec}")
+            list(GET _dll_parts 0 _dll_name)
+            list(GET _dll_parts 1 _dll_source)
+
+            if(NOT EXISTS "${_dll_source}")
+                message(FATAL_ERROR "Required x64 runtime DLL not found: ${_dll_source}")
             endif()
+
+            add_custom_command(TARGET retrofe POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${_dll_source}" "$<TARGET_FILE_DIR:retrofe>/${_dll_name}"
+                VERBATIM)
         endforeach()
     endif()
 endif()

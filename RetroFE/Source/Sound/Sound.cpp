@@ -15,15 +15,15 @@
  */
 
 #include "Sound.h"
+#include "../SDL.h"
 
 #include "../Utility/Log.h"
 
 Sound::Sound(std::string file, std::string altfile)
     : file_(file)
-    , chunk_(NULL)
-    , channel_(-1)
+    , audio_(NULL)
 {
-    if(!allocate())
+    if (!allocate())
     {
         file_ = altfile;
         if (!allocate())
@@ -35,28 +35,70 @@ Sound::Sound(std::string file, std::string altfile)
 
 Sound::~Sound()
 {
-    if(chunk_)
-    {
-        Mix_FreeChunk(chunk_);
-        chunk_ = NULL;
-    }
+    free();
 }
 
 void Sound::play()
 {
-    if(chunk_)
+    if (audio_ == NULL)
     {
-        channel_ = Mix_PlayChannel(-1, chunk_, 0);
+        return;
     }
+
+    MIX_Track *track = NULL;
+
+    for (std::vector<MIX_Track *>::iterator it = tracks_.begin();
+         it != tracks_.end(); ++it)
+    {
+        if (!MIX_TrackPlaying(*it))
+        {
+            track = *it;
+            break;
+        }
+    }
+
+    if (track == NULL)
+    {
+        MIX_Mixer *mixer = SDL::getMixer();
+
+        if (mixer == NULL)
+        {
+            return;
+        }
+
+        track = MIX_CreateTrack(mixer);
+
+        if (track == NULL)
+        {
+            return;
+        }
+
+        if (!MIX_SetTrackAudio(track, audio_))
+        {
+            MIX_DestroyTrack(track);
+            return;
+        }
+
+        tracks_.push_back(track);
+    }
+
+    MIX_PlayTrack(track, 0);
 }
 
 bool Sound::free()
 {
-    if(chunk_)
+    for (std::vector<MIX_Track *>::iterator it = tracks_.begin();
+         it != tracks_.end(); ++it)
     {
-        Mix_FreeChunk(chunk_);
-        chunk_   = NULL;
-        channel_ = -1;
+        MIX_DestroyTrack(*it);
+    }
+
+    tracks_.clear();
+
+    if (audio_ != NULL)
+    {
+        MIX_DestroyAudio(audio_);
+        audio_ = NULL;
     }
 
     return true;
@@ -64,16 +106,58 @@ bool Sound::free()
 
 bool Sound::allocate()
 {
-    if(!chunk_)
+    MIX_Mixer *mixer = SDL::getMixer();
+
+    if (mixer == NULL)
     {
-        chunk_ = Mix_LoadWAV(file_.c_str());
+        return false;
     }
 
-    return (chunk_ != NULL);
-}
+    if (audio_ == NULL)
+    {
+        audio_ = MIX_LoadAudio(mixer, file_.c_str(), true);
 
+        if (audio_ == NULL)
+        {
+            return false;
+        }
+    }
+
+    if (tracks_.empty())
+    {
+        MIX_Track *track = MIX_CreateTrack(mixer);
+
+        if (track == NULL)
+        {
+            MIX_DestroyAudio(audio_);
+            audio_ = NULL;
+            return false;
+        }
+
+        if (!MIX_SetTrackAudio(track, audio_))
+        {
+            MIX_DestroyTrack(track);
+            MIX_DestroyAudio(audio_);
+            audio_ = NULL;
+            return false;
+        }
+
+        tracks_.push_back(track);
+    }
+
+    return true;
+}
 
 bool Sound::isPlaying()
 {
-    return (channel_ != -1) && Mix_Playing(channel_);
+    for (std::vector<MIX_Track *>::iterator it = tracks_.begin();
+         it != tracks_.end(); ++it)
+    {
+        if (MIX_TrackPlaying(*it))
+        {
+            return true;
+        }
+    }
+
+    return false;
 }

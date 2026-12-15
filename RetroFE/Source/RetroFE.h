@@ -25,8 +25,8 @@
 #include "Graphics/SearchOverlay.h"
 #include "Video/IVideo.h"
 #include "Video/VideoFactory.h"
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_ttf.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include <list>
 #include <vector>
 #include <stack>

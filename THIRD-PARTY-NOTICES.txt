@@ -31,12 +31,21 @@ subject to different applicable licence terms.
 
 SDL AND OTHER DEPENDENCIES
 --------------------------
-The project includes SDL2, SDL2_image, SDL2_mixer,
-SDL2_ttf, RapidXML, SQLite and associated libraries.
+The project includes SDL3 3.4.22, SDL3_image 3.4.10,
+SDL3_mixer 3.2.6, SDL3_ttf 3.2.2, RapidXML, SQLite
+and associated libraries.
 
-Collected licence notices are provided under
-licenses/ThirdParty.
+The SDL3 component licence files are retained in their
+respective directories under RetroFE/ThirdParty.
+Optional SDL3_image and SDL3_mixer codec licence notices
+are retained in each package's lib/<architecture>/optional
+directory.
 
+SDL3_ttf's additional dependency notices are collected in:
+licenses/ThirdParty/SDL3_ttf-3.2.2
+
+Other third-party licence files remain with their
+respective components or in licenses/ThirdParty.
 FONTS
 -----
 Bundled font families include:

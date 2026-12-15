@@ -17,7 +17,7 @@
 #include "../ViewInfo.h"
 #include "../../SDL.h"
 #include "../../Utility/Log.h"
-#include <SDL2/SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 #include <png.h>
 #include <cstring>
 #include <cstdlib>
@@ -1126,7 +1126,7 @@ void Image::allocateGraphicsMemory()
                 continue;
 
             // Animated PNG uses the native APNG decoder.
-            // Ordinary PNG files continue through SDL2_image.
+            // Ordinary PNG files continue through SDL3_image.
             if (path.size() >= 4 &&
                 path.substr(path.size() - 4) == ".png")
             {
@@ -1166,10 +1166,10 @@ void Image::allocateGraphicsMemory()
 
                         if (texture_)
                         {
-                            if (SDL_UpdateTexture(
+                            if (!SDL_UpdateTexture(
                                     texture_, NULL,
                                     pixels[0].data(),
-                                    static_cast<int>(width * 4)) != 0)
+                                    static_cast<int>(width * 4)))
                             {
                                 SDL_DestroyTexture(texture_);
                                 texture_ = NULL;
@@ -1279,9 +1279,9 @@ void Image::allocateGraphicsMemory()
 
                                 if (texture_)
                                 {
-                                    if (SDL_UpdateTexture(
+                                    if (!SDL_UpdateTexture(
                                             texture_, NULL, pixels,
-                                            info.canvas_width * 4) != 0)
+                                            info.canvas_width * 4))
                                     {
                                         SDL_DestroyTexture(texture_);
                                         texture_ = NULL;
@@ -1331,14 +1331,15 @@ void Image::allocateGraphicsMemory()
 
                 if (texture_)
                 {
-                    int width = 0;
-                    int height = 0;
+                    float width = 0.0f;
+                    float height = 0.0f;
 
                     SDL_SetTextureBlendMode(texture_, SDL_BLENDMODE_BLEND);
-                    SDL_QueryTexture(texture_, NULL, NULL, &width, &height);
-
-                    baseViewInfo.ImageWidth = static_cast<float>(width);
-                    baseViewInfo.ImageHeight = static_cast<float>(height);
+                    if (SDL_GetTextureSize(texture_, &width, &height))
+                    {
+                        baseViewInfo.ImageWidth = width;
+                        baseViewInfo.ImageHeight = height;
+                    }
                 }
 
                 SDL_UnlockMutex(SDL::getMutex());
@@ -1380,22 +1381,25 @@ void Image::update(float dt)
                 nextFrame = 0;
             }
 
-            int width = 0;
-            int height = 0;
+            float textureWidth = 0.0f;
+            float textureHeight = 0.0f;
 
             SDL_LockMutex(SDL::getMutex());
 
-            SDL_QueryTexture(
-                texture_, NULL, NULL, &width, &height);
+            bool result = SDL_GetTextureSize(
+                texture_, &textureWidth, &textureHeight);
 
-            const int result = SDL_UpdateTexture(
-                texture_, NULL,
-                apngFrames_[nextFrame].pixels.data(),
-                width * 4);
+            if (result)
+            {
+                result = SDL_UpdateTexture(
+                    texture_, NULL,
+                    apngFrames_[nextFrame].pixels.data(),
+                    static_cast<int>(textureWidth) * 4);
+            }
 
             SDL_UnlockMutex(SDL::getMutex());
 
-            if (result != 0)
+            if (!result)
             {
                 animatedAPNG_ = false;
                 break;
@@ -1464,12 +1468,12 @@ void Image::update(float dt)
 
         SDL_LockMutex(SDL::getMutex());
 
-        const int result = SDL_UpdateTexture(
+        const bool result = SDL_UpdateTexture(
             texture_, NULL, pixels, info.canvas_width * 4);
 
         SDL_UnlockMutex(SDL::getMutex());
 
-        if (result != 0)
+        if (!result)
         {
             animatedWebP_ = false;
             break;

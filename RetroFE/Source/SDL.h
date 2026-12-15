@@ -16,7 +16,8 @@
 #pragma once
 
 
-#include <SDL2/SDL.h>
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 #include <string>
 #include "Graphics/ViewInfo.h"
 #include <vector>
@@ -31,7 +32,8 @@ public:
     static bool initialize( Configuration &config );
     static bool deInitialize( );
     static SDL_Renderer *getRenderer( int index );
-    static SDL_mutex *getMutex( );
+    static SDL_Mutex *getMutex( );
+    static MIX_Mixer *getMixer( );
     static SDL_Window *getWindow( int index );
     static bool renderCopy( SDL_Texture *texture, float alpha, SDL_Rect *src, SDL_Rect *dest, ViewInfo &viewInfo, int layoutWidth, int layoutHeight );
     static int getWindowWidth( int index )
@@ -58,7 +60,8 @@ public:
 private:
     static std::vector<SDL_Window *>   window_;
     static std::vector<SDL_Renderer *> renderer_;
-    static SDL_mutex                  *mutex_;
+    static SDL_Mutex                  *mutex_;
+    static MIX_Mixer                 *mixer_;
     static std::vector<int>            displayWidth_;
     static std::vector<int>            displayHeight_;
     static std::vector<int>            windowWidth_;

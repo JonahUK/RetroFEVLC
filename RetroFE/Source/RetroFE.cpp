@@ -39,7 +39,7 @@
 #include <string>
 #include <tuple>
 #include <vector>
-#include <SDL2/SDL_ttf.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 #if defined(__linux) || defined(__APPLE__)
 #include <sys/stat.h>
@@ -50,8 +50,7 @@
 
 #ifdef WIN32
 #include <Windows.h>
-#include <SDL2/SDL_syswm.h>
-#include <SDL2/SDL_thread.h>
+#include <SDL3/SDL_thread.h>
 #endif
 
 
@@ -180,7 +179,7 @@ void RetroFE::launchEnter( )
 {
 
     // Disable window focus
-    SDL_SetWindowGrab(SDL::getWindow( 0 ), SDL_FALSE);
+    SDL_SetWindowMouseGrab(SDL::getWindow( 0 ), false);
 
     // Free the textures, and optionally take down SDL
     freeGraphicsMemory( );
@@ -206,13 +205,13 @@ void RetroFE::launchExit( )
     // Restore the SDL settings
     SDL_RestoreWindow( SDL::getWindow( 0 ) );
     SDL_RaiseWindow( SDL::getWindow( 0 ) );
-    SDL_SetWindowGrab( SDL::getWindow( 0 ), SDL_TRUE );
+    SDL_SetWindowMouseGrab( SDL::getWindow( 0 ), true );
 
     // Empty event queue, but handle joystick add/remove events
     SDL_Event e;
     while ( SDL_PollEvent( &e ) )
     {
-        if ( e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED )
+        if ( e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED )
         {
             input_.update( e );
         }
@@ -446,7 +445,7 @@ bool RetroFE::run( )
                 exitSplashMode = true;
                 while ( SDL_PollEvent( &e ) )
                 {
-                    if ( e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED )
+                    if ( e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED )
                     {
                         input_.update( e );
                     }
@@ -1551,10 +1550,7 @@ RetroFE::RETROFE_STATE RetroFE::processUserInput( Page *page )
     while ( SDL_PollEvent( &e ) )
     {
         input_.update(e);
-        if ( e.type == SDL_KEYDOWN && !SDL_KEYUP )
-        {
-            break;
-        }
+
     }
 
     // Handle next/previous game inputs
@@ -2210,9 +2206,9 @@ search_.setTheme( searchTheme );
     Logger::write( Logger::ZONE_INFO, "RetroFE", "Search overlay opened (" + std::to_string( search_.itemCount( ) ) +
                    " items, " + std::to_string( searchGroups_.size( ) ) + " collections searched)" );
 
-    Uint32 lastTicks = SDL_GetTicks( );
+    Uint64 lastTicks = SDL_GetTicks( );
     // List Search: 200 ms fade to black.
-    Uint32 searchFadeStart = 0;
+    Uint64 searchFadeStart = 0;
     bool searchFadeRunning = false;
 
     while ( search_.isActive( ) )
@@ -2223,7 +2219,7 @@ search_.setTheme( searchTheme );
             search_.handleEvent( e, input_ );
         }
 
-        Uint32 now = SDL_GetTicks( );
+        Uint64 now = SDL_GetTicks( );
         float  dt  = static_cast<float>( now - lastTicks ) / 1000.0f;
         lastTicks  = now;
 
@@ -2236,7 +2232,7 @@ search_.setTheme( searchTheme );
                 searchFadeRunning = true;
                 searchFadeStart = SDL_GetTicks( );
             }
-            const Uint32 elapsed = SDL_GetTicks( ) - searchFadeStart;
+            const Uint64 elapsed = SDL_GetTicks( ) - searchFadeStart;
             searchFadeAlpha_ = elapsed >= 200 ? 255 : static_cast<int>( elapsed * 255 / 200 );
         }
 
@@ -2354,7 +2350,7 @@ search_.setTheme( searchTheme );
     SDL_Event e;
     while ( SDL_PollEvent( &e ) )
     {
-        if ( e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED )
+        if ( e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED )
         {
             input_.update( e );
         }

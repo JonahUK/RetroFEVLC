@@ -305,39 +305,55 @@ bool UserInput::update( SDL_Event &e )
     memcpy( lastKeyState_, currentKeyState_, sizeof( lastKeyState_ ) );
     memset( currentKeyState_, 0, sizeof( currentKeyState_ ) );
 
-    // Handle adding a joystick
-    if ( e.type == SDL_JOYDEVICEADDED )
+        // Handle adding a joystick
+    if ( e.type == SDL_EVENT_JOYSTICK_ADDED )
     {
-        SDL_JoystickID id = SDL_JoystickInstanceID( SDL_JoystickOpen( e.jdevice.which ) );
-        for ( unsigned int i = 0; i < cMaxJoy; i++ )
+        SDL_Joystick *joystick = SDL_OpenJoystick( e.jdevice.which );
+        if ( joystick )
         {
-            if ( joysticks_[i] == -1 )
+            SDL_JoystickID id = SDL_GetJoystickID( joystick );
+            bool assigned = false;
+
+            for ( unsigned int i = 0; i < cMaxJoy; i++ )
             {
-                joysticks_[i] = id;
-                break;
+                if ( joysticks_[i] == static_cast<SDL_JoystickID>(-1) )
+                {
+                    joysticks_[i] = id;
+                    assigned = true;
+                    break;
+                }
+            }
+
+            if ( !assigned )
+            {
+                SDL_CloseJoystick( joystick );
             }
         }
     }
 
     // Handle removing a joystick
-    if ( e.type == SDL_JOYDEVICEREMOVED )
+    if ( e.type == SDL_EVENT_JOYSTICK_REMOVED )
     {
         for ( unsigned int i = 0; i < cMaxJoy; i++ )
         {
             if ( joysticks_[i] == e.jdevice.which )
             {
-                joysticks_[i] = -1;
+                joysticks_[i] = static_cast<SDL_JoystickID>(-1);
                 break;
             }
         }
-        SDL_JoystickClose( SDL_JoystickFromInstanceID( e.jdevice.which ) );
-    }
 
-    // Remap joystick events
-    if ( e.type == SDL_JOYAXISMOTION ||
-         e.type == SDL_JOYBUTTONUP   ||
-         e.type == SDL_JOYBUTTONDOWN ||
-         e.type == SDL_JOYHATMOTION )
+        SDL_Joystick *joystick = SDL_GetJoystickFromID( e.jdevice.which );
+        if ( joystick )
+        {
+            SDL_CloseJoystick( joystick );
+        }
+    }
+// Remap joystick events
+    if ( e.type == SDL_EVENT_JOYSTICK_AXIS_MOTION ||
+         e.type == SDL_EVENT_JOYSTICK_BUTTON_UP   ||
+         e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN ||
+         e.type == SDL_EVENT_JOYSTICK_HAT_MOTION )
     {
         for ( unsigned int i = 0; i < cMaxJoy; i++ )
         {

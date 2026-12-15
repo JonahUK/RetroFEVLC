@@ -1,10 +1,10 @@
-# RetroFE Search Dev: configure, build and package Windows x64 Release.
+# RetroFEVLC: configure, build and package Windows x64 Release.
 # Run from PowerShell: & ".\Scripts\Build-RetroFE.ps1"
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root "RetroFE"
 $source = Join-Path $project "Source"
-$build = Join-Path $project "Build-Search-x64"
+$build = Join-Path $project "Build-x64"
 $package = Join-Path $PSScriptRoot "Package.py"
 
 if (-not (Test-Path $source)) { throw "Source directory not found: $source" }
