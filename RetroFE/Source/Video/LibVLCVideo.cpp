@@ -25,6 +25,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <climits>
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -45,6 +46,8 @@ LibVLCVideo::LibVLCVideo(int monitor)
     isPlaying_(false),
     initialized_(false),
     frameReady_(false),
+    framePitch_(0),
+    frameBuffer_(nullptr),
     playCount_(0),
     numLoops_(0),
     height_(0),
@@ -88,6 +91,12 @@ LibVLCVideo::LibVLCVideo(int monitor)
 LibVLCVideo::~LibVLCVideo()
 {
     stop(); // release mediaPlayer, media, tracks, and texture
+    if (frameBuffer_) {
+        std::lock_guard<std::mutex> frameLock(frameMutex_);
+        SDL_aligned_free(frameBuffer_);
+        frameBuffer_ = nullptr;
+        framePitch_ = 0;
+    }
     for (libvlc_instance_t* instance : vlcInstances) {
         if (instance) {
             libvlc_release(instance);
@@ -196,6 +205,12 @@ bool LibVLCVideo::deInitialize()
         ctx.texture = nullptr;
     }
 
+    if (frameBuffer_) {
+        std::lock_guard<std::mutex> frameLock(frameMutex_);
+        SDL_aligned_free(frameBuffer_);
+        frameBuffer_ = nullptr;
+        framePitch_ = 0;
+    }
     initialized_ = false;
     paused_ = false; // Added to match your version
     return true;
@@ -236,7 +251,10 @@ bool LibVLCVideo::stop()
     isPlaying_ = false;
     height_ = 0;
     width_ = 0;
-    frameReady_ = false;
+    {
+        std::lock_guard<std::mutex> frameLock(frameMutex_);
+        frameReady_ = false;
+    }
     return true;
 }
 
@@ -338,6 +356,34 @@ bool LibVLCVideo::play(std::string file)
 #endif
 
     if (hasVideo && width_ > 0 && height_ > 0) {
+        // Keep the decoded buffer base and each row 32-byte aligned.
+        const size_t rowBytes = static_cast<size_t>(width_) * 4u;
+        if (rowBytes > static_cast<size_t>(INT_MAX - 31)) {
+            Logger::write(Logger::ZONE_ERROR, "Video", "Video frame width is too large for the LibVLC pitch.");
+            freeElements();
+            return false;
+        }
+        const size_t alignedPitch = (rowBytes + 31u) & ~static_cast<size_t>(31u);
+        if (height_ != 0 && alignedPitch > (static_cast<size_t>(-1) / height_)) {
+            Logger::write(Logger::ZONE_ERROR, "Video", "Video frame buffer size overflow.");
+            freeElements();
+            return false;
+        }
+        const size_t bufferSize = alignedPitch * static_cast<size_t>(height_);
+        if (frameBuffer_) {
+            std::lock_guard<std::mutex> frameLock(frameMutex_);
+            SDL_aligned_free(frameBuffer_);
+            frameBuffer_ = nullptr;
+        }
+        framePitch_ = static_cast<int>(alignedPitch);
+        frameBuffer_ = static_cast<uint8_t*>(SDL_aligned_alloc(32, bufferSize));
+        if (!frameBuffer_) {
+            framePitch_ = 0;
+            Logger::write(Logger::ZONE_ERROR, "Video", "Failed to allocate aligned LibVLC frame buffer.");
+            freeElements();
+            return false;
+        }
+        std::memset(frameBuffer_, 0, bufferSize);
         if (ctx.texture) {
             float textureWidth = 0.0f;
             float textureHeight = 0.0f;
@@ -381,8 +427,8 @@ bool LibVLCVideo::play(std::string file)
     // Set media and callbacks
     libvlc_media_player_set_media(mediaPlayer, media);
     if (hasVideo) {
-        libvlc_video_set_format(mediaPlayer, videoFormat, width_, height_, width_ * 4);
-        libvlc_video_set_callbacks(mediaPlayer, lock, unlock, nullptr, this);
+        libvlc_video_set_format(mediaPlayer, videoFormat, width_, height_, framePitch_);
+        libvlc_video_set_callbacks(mediaPlayer, lock, unlock, display, this);
     }
 
     // Start playback
@@ -480,6 +526,16 @@ bool LibVLCVideo::play(std::string file)
 
 
 void LibVLCVideo::update(float /*dt*/) {
+    if (ctx.texture && frameBuffer_) {
+        std::lock_guard<std::mutex> frameLock(frameMutex_);
+        if (frameReady_) {
+            if (SDL_UpdateTexture(ctx.texture, nullptr, frameBuffer_, framePitch_)) {
+                frameReady_ = false;
+            } else {
+                Logger::write(Logger::ZONE_ERROR, "Video", "SDL_UpdateTexture failed: " + std::string(SDL_GetError()));
+            }
+        }
+    }
     SDL_LockMutex(SDL::getMutex());
 
     if (mediaPlayer) {
@@ -604,36 +660,25 @@ bool textureLocked = false; // Track if lock() succeeded
 
 void* LibVLCVideo::lock(void* data, void** p_pixels) {
     LibVLCVideo* self = static_cast<LibVLCVideo*>(data);
-    SDL_LockMutex(SDL::getMutex());
-    if (!self->ctx.texture) {
-        Logger::write(Logger::ZONE_ERROR, "Video", "Texture is NULL in lock(). File: " + self->currentFile_);
-        SDL_UnlockMutex(SDL::getMutex());
+    self->frameMutex_.lock();
+    if (!self->frameBuffer_ || !p_pixels) {
+        self->frameMutex_.unlock();
         return nullptr;
     }
-    int pitch;
-    if (!SDL_LockTexture(self->ctx.texture, NULL, (void**)&self->ctx.pixels, &pitch)) {
-        Logger::write(Logger::ZONE_ERROR, "Video", "Error locking texture: " + std::string(SDL_GetError()));
-        SDL_UnlockMutex(SDL::getMutex());
-        return nullptr;
-    }
-    *p_pixels = self->ctx.pixels;
-    self->frameReady_ = true; // Mark frame as ready
-    SDL_UnlockMutex(SDL::getMutex());
-    return nullptr;
+    *p_pixels = self->frameBuffer_;
+    // Keep the buffer locked against SDL upload until decoding has finished.
+    return self->frameBuffer_;
 }
 
-
-
-void LibVLCVideo::unlock(void* data, void* id, void* const* p_pixels) {
+void LibVLCVideo::unlock(void* data, void* /*id*/, void* const* /*p_pixels*/) {
     LibVLCVideo* self = static_cast<LibVLCVideo*>(data);
-    if (!self->ctx.texture) {
-        return; // Avoid unlocking a null texture
-        Logger::write(Logger::ZONE_ERROR, "Video", "Texture is NULL in unlock().");
-    }
+    self->frameMutex_.unlock();
+}
 
-    SDL_LockMutex(SDL::getMutex()); // Lock before unlocking texture
-    SDL_UnlockTexture(self->ctx.texture);
-    SDL_UnlockMutex(SDL::getMutex()); // Unlock mutex
+void LibVLCVideo::display(void* data, void* /*id*/) {
+    LibVLCVideo* self = static_cast<LibVLCVideo*>(data);
+    std::lock_guard<std::mutex> frameLock(self->frameMutex_);
+    self->frameReady_ = true;
 }
 
 
@@ -654,7 +699,7 @@ int LibVLCVideo::getWidth()
 
 void LibVLCVideo::draw()
 {
-    frameReady_ = false;
+    // Frame transfer is performed by update(); drawing must not clear frameReady_.
 }
 
 bool LibVLCVideo::isPlaying()
@@ -833,7 +878,10 @@ void LibVLCVideo::reset()
         SDL_DestroyTexture(ctx.texture);
         ctx.texture = nullptr;
     }
-    frameReady_ = false;
+    {
+        std::lock_guard<std::mutex> frameLock(frameMutex_);
+        frameReady_ = false;
+    }
     isPlaying_ = false;
     paused_ = false;
     playCount_ = 0;

@@ -21,6 +21,7 @@
 #include "IVideo.h"
 #include <vector>
 #include <string>
+#include <mutex>
 #include <SDL3/SDL.h>
 #include <vlc/vlc.h>
 
@@ -55,6 +56,8 @@ public:
 
 private:
     static void unlock(void* data, void* id, void* const* p_pixels);
+    static void display(void* data, void* id);
+    // LibVLC decodes into this CPU buffer; SDL uploads it on the update thread.
     static void* lock(void* data, void** p_pixels);
     static void logCallback(void* data, int level, const libvlc_log_t* ctx, const char* fmt, va_list args);
 
@@ -74,6 +77,9 @@ private:
     unsigned int height_;
     unsigned int width_;
     bool frameReady_;
+    std::mutex frameMutex_;
+    int framePitch_;
+    uint8_t* frameBuffer_;
     bool isPlaying_;
     bool initialized_;
     int playCount_;
